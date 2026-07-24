@@ -1,0 +1,23 @@
+name: flutter_theme_engine
+description: >-
+  A one-click theme engine for Flutter with distributable theme packs,
+  trigger-based resolution, and developer-defined theme models.
+version: 0.1.0
+repository: https://github.com/developer180527/flutter_theme_engine
+issue_tracker: https://github.com/developer180527/flutter_theme_engine/issues
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
