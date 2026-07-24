@@ -11,6 +11,7 @@ library flutter_theme_engine;
 export 'src/theme_model.dart';
 export 'src/theme_meta.dart';
 export 'src/theme_pack.dart';
+export 'src/theme_pack_codec.dart';
 export 'src/theme_trigger.dart';
 export 'src/theme_store.dart';
 export 'src/theme_engine.dart';

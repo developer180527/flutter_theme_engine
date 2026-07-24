@@ -66,4 +66,31 @@ void main() {
 
     expect(resolved, same(engine));
   });
+
+  testWidgets(
+      'ThemeContext.fromContext reads accessibility signals from MediaQuery',
+      (tester) async {
+    late ThemeContext resolved;
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          highContrast: true,
+          boldText: true,
+          disableAnimations: true,
+          platformBrightness: Brightness.dark,
+        ),
+        child: Builder(
+          builder: (context) {
+            resolved = ThemeContext.fromContext(context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    expect(resolved.highContrast, isTrue);
+    expect(resolved.boldText, isTrue);
+    expect(resolved.reduceMotion, isTrue);
+    expect(resolved.platformBrightness, Brightness.dark);
+  });
 }

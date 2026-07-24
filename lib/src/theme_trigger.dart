@@ -11,10 +11,14 @@ class ThemeContext {
     required this.platformBrightness,
     this.userSelection,
     this.flags = const <String, Object?>{},
+    this.highContrast = false,
+    this.boldText = false,
+    this.reduceMotion = false,
   });
 
-  /// Build a context from the widget tree. Reads the platform brightness
-  /// from [MediaQuery] and stamps the current time.
+  /// Build a context from the widget tree. Reads platform brightness and
+  /// accessibility signals (high contrast, bold text, reduced motion) from
+  /// [MediaQuery], and stamps the current time.
   factory ThemeContext.fromContext(
     BuildContext context, {
     String? userSelection,
@@ -25,6 +29,9 @@ class ThemeContext {
       platformBrightness: MediaQuery.platformBrightnessOf(context),
       userSelection: userSelection,
       flags: flags,
+      highContrast: MediaQuery.highContrastOf(context),
+      boldText: MediaQuery.boldTextOf(context),
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
     );
   }
 
@@ -41,17 +48,40 @@ class ThemeContext {
   /// Arbitrary app-specific signals for custom triggers.
   final Map<String, Object?> flags;
 
+  /// The OS-level "increase contrast" accessibility setting. Read by
+  /// [HighContrastTrigger]; also handy on its own for non-theme-switching
+  /// contrast adjustments.
+  final bool highContrast;
+
+  /// The OS-level "bold text" accessibility setting. Not resolved into a
+  /// pack switch by any built-in trigger (bold text is usually a font-weight
+  /// concern within a single theme, not a reason to switch themes) — exposed
+  /// for custom triggers/widgets that want to key off it.
+  final bool boldText;
+
+  /// The OS-level "reduce motion" / "disable animations" accessibility
+  /// setting. Not resolved by any trigger — feed it into
+  /// `MaterialApp.themeAnimationDuration` (e.g. `Duration.zero` when true) so
+  /// the theme crossfade honors it; see GUIDE.md.
+  final bool reduceMotion;
+
   ThemeContext copyWith({
     DateTime? now,
     Brightness? platformBrightness,
     String? userSelection,
     Map<String, Object?>? flags,
+    bool? highContrast,
+    bool? boldText,
+    bool? reduceMotion,
   }) {
     return ThemeContext(
       now: now ?? this.now,
       platformBrightness: platformBrightness ?? this.platformBrightness,
       userSelection: userSelection ?? this.userSelection,
       flags: flags ?? this.flags,
+      highContrast: highContrast ?? this.highContrast,
+      boldText: boldText ?? this.boldText,
+      reduceMotion: reduceMotion ?? this.reduceMotion,
     );
   }
 }
@@ -139,6 +169,37 @@ class PlatformBrightnessTrigger extends ThemeTrigger {
   String? resolve(ThemeContext ctx, Set<String> availableIds) {
     final id =
         ctx.platformBrightness == Brightness.dark ? darkId : lightId;
+    return availableIds.contains(id) ? id : null;
+  }
+}
+
+/// Switches to a high-contrast pack when the OS "increase contrast"
+/// accessibility setting is on, picking [lightId] or [darkId] to match the
+/// current platform brightness. Abstains entirely when
+/// [ThemeContext.highContrast] is `false`, falling through to whatever
+/// trigger handles brightness normally (e.g. [PlatformBrightnessTrigger]).
+///
+/// Defaults to a priority between [TimeOfDayTrigger] and
+/// [PlatformBrightnessTrigger]: an accessibility need should override a
+/// plain light/dark pick, but not an explicit user choice or a
+/// flag-driven campaign.
+class HighContrastTrigger extends ThemeTrigger {
+  const HighContrastTrigger({
+    required this.lightId,
+    required this.darkId,
+    this.priority = 75,
+  });
+
+  final String lightId;
+  final String darkId;
+
+  @override
+  final int priority;
+
+  @override
+  String? resolve(ThemeContext ctx, Set<String> availableIds) {
+    if (!ctx.highContrast) return null;
+    final id = ctx.platformBrightness == Brightness.dark ? darkId : lightId;
     return availableIds.contains(id) ? id : null;
   }
 }

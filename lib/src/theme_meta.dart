@@ -22,6 +22,36 @@ class ThemeMeta {
   /// Free-form tags used for filtering ("seasonal", "high-contrast", …).
   final List<String> tags;
 
+  /// Encodes this metadata to a JSON-safe map.
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'name': name,
+        if (description != null) 'description': description,
+        if (author != null) 'author': author,
+        if (tags.isNotEmpty) 'tags': tags,
+      };
+
+  /// Decodes metadata previously produced by [toJson].
+  ///
+  /// Throws a [FormatException] if `name` is missing or not a string —
+  /// callers loading remote/untrusted catalogs should let
+  /// [ThemePack.fromJson] wrap this into a [ThemePackDecodeException]
+  /// rather than let a raw type error escape.
+  factory ThemeMeta.fromJson(Map<String, dynamic> json) {
+    final name = json['name'];
+    if (name is! String || name.isEmpty) {
+      throw const FormatException('ThemeMeta.name must be a non-empty string');
+    }
+    final tagsJson = json['tags'];
+    return ThemeMeta(
+      name: name,
+      description: json['description'] as String?,
+      author: json['author'] as String?,
+      tags: tagsJson == null
+          ? const <String>[]
+          : List<String>.from(tagsJson as List),
+    );
+  }
+
   @override
   String toString() => 'ThemeMeta($name)';
 }

@@ -40,7 +40,8 @@ ThemeModel      (you define this)       ← custom tokens + toThemeData()
 | Piece | Responsibility |
 |-------|----------------|
 | `ThemeModel` | Your tokens + `toThemeData()` mapping onto Material. |
-| `ThemePack<T>` | `id`, `ThemeMeta`, and a model — the shippable unit. |
+| `ThemePack<T>` | `id`, `ThemeMeta`, and a model — the shippable unit; `themeData` is memoized. |
+| `ThemePackCodec<T>` | Encodes/decodes your model to/from JSON, with schema versioning. |
 | `ThemeTrigger` | Decides which pack wins for a given `ThemeContext`. |
 | `ThemeEngine<T>` | Registry + resolver + persistence (`ChangeNotifier`). |
 | `ThemeStore` | Pluggable persistence (`SharedPreferences` / in-memory). |
@@ -93,12 +94,40 @@ Triggers are evaluated in descending `priority`; the first to return a
 registered pack id wins, otherwise the fallback stays active. Built-ins:
 
 - `UserSelectionTrigger` — honors an explicit choice (highest priority).
-- `PlatformBrightnessTrigger` — follows the OS light/dark setting.
-- `TimeOfDayTrigger` — day pack vs night pack by wall clock.
 - `FlagTrigger` — maps a `ThemeContext.flags` value to a pack (remote config,
   A/B tests, seasonal campaigns).
+- `TimeOfDayTrigger` — day pack vs night pack by wall clock.
+- `HighContrastTrigger` — switches to a light/dark high-contrast pack when the
+  OS "increase contrast" setting is on.
+- `PlatformBrightnessTrigger` — follows the OS light/dark setting.
+
+`ThemeContext` also carries `boldText` and `reduceMotion` (both from
+`MediaQuery`) for custom triggers or widgets to read directly — `reduceMotion`
+in particular is meant to be fed into `MaterialApp.themeAnimationDuration`
+(e.g. `Duration.zero` when true) rather than resolved into a pack switch.
 
 Write your own by implementing `ThemeTrigger`.
+
+## Loading themes from JSON
+
+A theme model is developer-defined, so the engine can't auto-derive JSON for
+it — implement `ThemePackCodec<T>` once per model (`encodeModel`/`decodeModel`)
+and use it to serialize/deserialize packs:
+
+```dart
+final json = pack.toJson(myCodec);                       // -> Map<String, dynamic>
+final pack = ThemePack.fromJson<MyTheme>(json, myCodec);  // throws ThemePackDecodeException on bad data
+
+// A whole remote catalog, tolerating bad entries instead of failing outright:
+final batch = ThemePack.decodeAll<MyTheme>(jsonList, myCodec);
+engine.register(batch.packs);   // batch.errors holds anything that didn't decode
+```
+
+Every encoded pack carries a `schemaVersion` (from `ThemePackCodec.version`),
+handed back into `decodeModel` so a codec can recognize and migrate payloads
+written by an older version of itself. See
+[`example/lib/aurora_theme_codec.dart`](example/lib/aurora_theme_codec.dart)
+for a full implementation.
 
 ## On "hundreds of themes"
 

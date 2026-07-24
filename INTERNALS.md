@@ -37,7 +37,8 @@ How `flutter_theme_engine` works under the hood. For usage, see
 | --- | --- | --- |
 | `theme_model.dart` | `ThemeModel` (abstract) | The contract your theme extends; projects tokens onto `ThemeData`. |
 | `theme_meta.dart` | `ThemeMeta` | Human-facing metadata (name, description, tags), separate from the model. |
-| `theme_pack.dart` | `ThemePack<T>` | A shippable bundle: `id` + `meta` + `model`. |
+| `theme_pack.dart` | `ThemePack<T>` | A shippable bundle: `id` + `meta` + `model`, memoized `themeData`, JSON (de)serialization. |
+| `theme_pack_codec.dart` | `ThemePackCodec<T>`, `ThemePackDecodeException` | Bridges your model to/from JSON, with schema versioning. |
 | `theme_trigger.dart` | `ThemeContext`, `ThemeTrigger` + built-ins | State snapshot and the rules that resolve a pack from it. |
 | `theme_store.dart` | `ThemeStore` + two impls | Pluggable persistence of the selected id. |
 | `theme_engine.dart` | `ThemeEngine<T>` | The core: holds packs, resolves the active one, persists, notifies. |
@@ -138,9 +139,22 @@ Trigger changes are **not** persisted (they're derived from state); explicit
 *user* chose, then let triggers re-derive everything else from fresh state.
 
 `ThemeContext` (`theme_trigger.dart`) is the immutable snapshot triggers read —
-`now`, `platformBrightness`, optional `userSelection`, and a free-form
-`flags` map for custom signals. `ThemeContext.fromContext(context)` builds one
-from `MediaQuery` + the wall clock.
+`now`, `platformBrightness`, optional `userSelection`, a free-form `flags` map
+for custom signals, and the accessibility triggers `highContrast`, `boldText`,
+`reduceMotion`. `ThemeContext.fromContext(context)` builds one from
+`MediaQuery` (brightness + all three accessibility flags) and the wall clock.
+
+Of the three accessibility flags, only `highContrast` drives a built-in
+trigger (`HighContrastTrigger`, priority 75 — between `TimeOfDayTrigger` and
+`PlatformBrightnessTrigger`, so an accessibility need overrides a plain
+light/dark pick but not an explicit selection or a campaign flag). It follows
+the same abstention shape as `PlatformBrightnessTrigger`: resolve to a light
+or dark high-contrast pack id when `ctx.highContrast` is true, else abstain
+and let the next trigger decide. `boldText` and `reduceMotion` are exposed on
+the context but deliberately not turned into pack switches — bold text is a
+font-weight concern inside a theme, and reduced motion is an animation
+*duration* concern (feed it into `MaterialApp.themeAnimationDuration`), not a
+reason to change which theme is active.
 
 ---
 
@@ -233,6 +247,65 @@ goldens under `example/test/goldens/`.
 
 ---
 
+## `themeData` memoization
+
+`ThemePack.themeData` (`theme_pack.dart`) calls `model.toThemeData()` once per
+pack *instance* and caches the result in a `static final Expando<ThemeData>`
+keyed by object identity:
+
+```dart
+ThemeData get themeData => _themeDataCache[this] ??= model.toThemeData();
+```
+
+An `Expando` rather than a mutable field is what lets `ThemePack` stay
+`const`-constructible (a `const` constructor requires every instance field to
+be `final`) while still caching — and because an `Expando` holds its keys
+weakly, a pack that's replaced via `register()` (see above) or otherwise
+dropped is collectible along with its cache entry; there's no manual
+invalidation path. This matters because `themeData` is typically read on
+every rebuild of the active pack (`ThemeEngineBuilder`'s `ListenableBuilder`),
+so recomputing a `ColorScheme` and every `ThemeExtension` on each frame would
+be a needless, easy-to-miss source of jank for models with nontrivial
+`toThemeData()` bodies.
+
+---
+
+## JSON serialization and schema versioning
+
+A `ThemeModel` is arbitrary developer-defined data, so the engine cannot
+auto-derive a JSON mapping for it. Instead, `theme_pack_codec.dart` defines
+`ThemePackCodec<T>` — an abstract `encodeModel`/`decodeModel` pair you
+implement once per model type — and `ThemePack` (`theme_pack.dart`) uses it
+to move packs to/from a JSON envelope:
+
+```
+{ "id": ..., "schemaVersion": codec.version, "meta": {...}, "model": codec.encodeModel(model) }
+```
+
+- **`toJson(codec)`** stamps `codec.version` as `schemaVersion` alongside the
+  encoded `meta`/`model`.
+- **`fromJson(json, codec)`** reads `schemaVersion` (defaulting to `1` if
+  absent, for payloads written before this existed) and hands it to
+  `codec.decodeModel(modelJson, schemaVersion)` — so a codec can branch on an
+  older version and migrate forward, without the engine needing to know
+  anything about what changed.
+- Every failure path — a missing `id`, a non-object `meta`/`model`, or an
+  exception thrown by the codec itself — is caught and rewrapped as a single
+  `ThemePackDecodeException` carrying the `packId` (when known) and the
+  original `cause`. Nothing from an untrusted payload reaches your model
+  constructor as a raw, unhandled `TypeError`.
+- **`decodeAll(items, codec)`** applies `fromJson` across a list and returns a
+  `ThemePackBatch<T>` — the packs that decoded plus the
+  `ThemePackDecodeException`s for the ones that didn't — so one malformed
+  entry in a 50-theme remote catalog doesn't take down the other 49.
+
+This deliberately mirrors `ThemeStore`'s shape: a small interface the engine
+depends on the *contract* of, not a specific implementation, so JSON,
+protobuf, or any other wire format can sit behind the same `ThemePack`
+surface.
+
+---
+
 ## Design trade-offs
 
 - **Type-keyed lookup vs. a name/string key.** Keying the inherited scope by `T`
@@ -251,3 +324,8 @@ goldens under `example/test/goldens/`.
 - **Model carries `toThemeData()` vs. storing raw `ThemeData`.** The indirection
   is what allows arbitrary custom tokens; the price is implementing one method
   per model.
+- **Explicit `ThemePackCodec<T>` vs. `json_serializable`/reflection.** A model
+  can hold anything (gradients, non-JSON-safe types), so there's no generic
+  way to derive JSON for it. Requiring one small codec class per model type
+  keeps the engine free of a `build_runner`/reflection dependency at the cost
+  of writing `encodeModel`/`decodeModel` by hand.

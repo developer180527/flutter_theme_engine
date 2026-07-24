@@ -120,6 +120,69 @@ final appPacks = <ThemePack<AppTheme>>[
 Authoring many themes cheaply? Use `pack.copyWith(...)` to derive variants off a
 shared base instead of writing each one out in full.
 
+`pack.themeData` (the `ThemeData` your model resolves to) is memoized per pack
+instance, so reading it repeatedly — e.g. once per rebuild via
+`ThemeEngineBuilder` — doesn't re-run `toThemeData()` each time.
+
+### Loading packs from JSON
+
+Because a model is developer-defined, the engine can't auto-serialize it —
+implement `ThemePackCodec<T>` once to bridge your model to/from a JSON map:
+
+```dart
+class AppThemeCodec extends ThemePackCodec<AppTheme> {
+  const AppThemeCodec();
+
+  @override
+  int get version => 1; // bump when encodeModel's shape changes
+
+  @override
+  Map<String, dynamic> encodeModel(AppTheme model) => {
+        'seed': model.seed.toARGB32(),
+        'brightness': model.brightness.name,
+        'accent': model.accent.toARGB32(),
+        'heroGradient': model.heroGradient.map((c) => c.toARGB32()).toList(),
+        'cardRadius': model.cardRadius,
+      };
+
+  @override
+  AppTheme decodeModel(Map<String, dynamic> json, int schemaVersion) => AppTheme(
+        seed: Color(json['seed'] as int),
+        brightness: Brightness.values.byName(json['brightness'] as String),
+        accent: Color(json['accent'] as int),
+        heroGradient: (json['heroGradient'] as List)
+            .map((v) => Color(v as int))
+            .toList(),
+        cardRadius: (json['cardRadius'] as num).toDouble(),
+      );
+}
+```
+
+Then, wherever you fetch or bundle the catalog:
+
+```dart
+const codec = AppThemeCodec();
+
+// One pack:
+final json = pack.toJson(codec);
+final pack = ThemePack.fromJson<AppTheme>(json, codec);
+
+// A remote catalog — tolerate bad entries instead of failing the whole batch:
+final batch = ThemePack.decodeAll<AppTheme>(jsonList, codec);
+engine.register(batch.packs);
+if (!batch.isClean) {
+  // batch.errors is a List<ThemePackDecodeException> — log/report as needed.
+}
+```
+
+`schemaVersion` is stamped from `codec.version` on encode and handed back into
+`decodeModel` on decode, so a codec can branch on it to keep reading catalogs
+written by an older version of itself (see the dartdoc on `ThemePackCodec` for
+a worked migration example). Malformed or tampered JSON never reaches your
+model constructor uncaught — decoding failures surface as a single
+`ThemePackDecodeException` (with the offending `packId` and the underlying
+cause), not a raw `TypeError`.
+
 ---
 
 ## 4. Create the engine
@@ -232,7 +295,35 @@ registered id wins, and if all abstain the fallback stays. Built-in triggers:
 | `UserSelectionTrigger` | an explicit user choice | 1000 |
 | `FlagTrigger` | a `ThemeContext.flags` value (remote config / A/B / seasonal) | 200 |
 | `TimeOfDayTrigger` | wall-clock hour (day/night) | 100 |
+| `HighContrastTrigger` | the OS "increase contrast" setting (light/dark variant) | 75 |
 | `PlatformBrightnessTrigger` | the OS light/dark setting | 50 |
+
+`HighContrastTrigger` abstains when contrast isn't increased, so it composes
+naturally above `PlatformBrightnessTrigger`:
+
+```dart
+engine
+  ..addTrigger(const UserSelectionTrigger())
+  ..addTrigger(const HighContrastTrigger(lightId: 'light_hc', darkId: 'dark_hc'))
+  ..addTrigger(const PlatformBrightnessTrigger(lightId: 'light', darkId: 'dark'));
+```
+
+`ThemeContext` also carries `boldText` and `reduceMotion`, populated from
+`MediaQuery` by `ThemeContext.fromContext`. Neither is resolved into a pack
+switch by a built-in trigger — bold text is usually a font-weight concern
+within a theme, and reduced motion is about animation duration, not which
+theme is active. Feed `reduceMotion` into `MaterialApp.themeAnimationDuration`
+so the crossfade itself respects it:
+
+```dart
+MaterialApp(
+  theme: pack.themeData,
+  themeAnimationDuration: MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 200),
+  home: const HomeScreen(),
+)
+```
 
 Evaluate them from app state:
 
@@ -292,8 +383,15 @@ to following the OS.
 **Hundreds of themes.** Author a base pack, then generate variants with
 `base.copyWith(id: ..., model: ...)` rather than writing each in full.
 
-**Remote / downloadable packs.** Deserialize JSON into your model, wrap in
-`ThemePack`, and `engine.register([...])` at runtime — packs are plain data.
+**Remote / downloadable packs.** Implement a `ThemePackCodec<T>` once, then
+`ThemePack.decodeAll(jsonList, codec)` and `engine.register(batch.packs)` at
+runtime — see [Loading packs from JSON](#3-author-theme-packs) above.
+
+**Accessible high-contrast variants.** Author `light_hc`/`dark_hc` packs
+alongside your normal ones, register `HighContrastTrigger` between
+`FlagTrigger`/`TimeOfDayTrigger` and `PlatformBrightnessTrigger`, and it picks
+the right one automatically when the OS "increase contrast" setting is on —
+no app-level branching needed.
 
 ---
 
@@ -313,6 +411,10 @@ engine.addTrigger(trigger);        // register a trigger
 
 ThemeEngineScope.of<T>(context);       // nearest engine (rebuilds on change)
 ThemeEngineScope.maybeOf<T>(context);  // nullable variant
+
+pack.toJson(codec);                        // -> Map<String, dynamic>
+ThemePack.fromJson<T>(json, codec);        // throws ThemePackDecodeException
+ThemePack.decodeAll<T>(jsonList, codec);   // -> ThemePackBatch<T> (packs + errors)
 ```
 
 For how these pieces work under the hood, see [INTERNALS.md](INTERNALS.md).

@@ -27,6 +27,24 @@ ThemePack<_TestTheme> _pack(String id, Brightness b) => ThemePack<_TestTheme>(
       model: _TestTheme(const Color(0xFF3366FF), b),
     );
 
+/// A model that records how many times [toThemeData] was actually invoked,
+/// to assert on [ThemePack.themeData] memoization.
+class _CountingTheme extends ThemeModel {
+  _CountingTheme(this._brightness, this.onBuild);
+
+  final Brightness _brightness;
+  final void Function() onBuild;
+
+  @override
+  Brightness get brightness => _brightness;
+
+  @override
+  ThemeData toThemeData() {
+    onBuild();
+    return ThemeData(brightness: _brightness);
+  }
+}
+
 void main() {
   group('ThemeEngine registration & apply', () {
     test('first registered pack becomes fallback and current', () {
@@ -109,12 +127,14 @@ void main() {
       String? user,
       DateTime? now,
       Map<String, Object?> flags = const {},
+      bool highContrast = false,
     }) =>
         ThemeContext(
           now: now ?? DateTime(2026, 7, 24, 12),
           platformBrightness: platform,
           userSelection: user,
           flags: flags,
+          highContrast: highContrast,
         );
 
     test('user selection outranks automatic triggers', () async {
@@ -164,6 +184,79 @@ void main() {
       expect(
         trigger.resolve(ctx(now: DateTime(2026, 7, 24, 3)), available),
         'night',
+      );
+    });
+
+    test('high contrast trigger picks light/dark high-contrast packs', () {
+      const trigger = HighContrastTrigger(
+        lightId: 'light_hc',
+        darkId: 'dark_hc',
+      );
+      final available = {'light_hc', 'dark_hc'};
+
+      expect(
+        trigger.resolve(
+          ctx(platform: Brightness.light, highContrast: true),
+          available,
+        ),
+        'light_hc',
+      );
+      expect(
+        trigger.resolve(
+          ctx(platform: Brightness.dark, highContrast: true),
+          available,
+        ),
+        'dark_hc',
+      );
+    });
+
+    test('high contrast trigger abstains when high contrast is off', () {
+      const trigger = HighContrastTrigger(
+        lightId: 'light_hc',
+        darkId: 'dark_hc',
+      );
+      expect(trigger.resolve(ctx(), {'light_hc', 'dark_hc'}), isNull);
+    });
+
+    test('high contrast trigger abstains when the target pack is missing',
+        () {
+      const trigger = HighContrastTrigger(
+        lightId: 'light_hc',
+        darkId: 'dark_hc',
+      );
+      expect(trigger.resolve(ctx(highContrast: true), {'light', 'dark'}),
+          isNull);
+    });
+
+    test(
+        'high contrast outranks plain platform brightness but not user '
+        'selection', () async {
+      final engine = ThemeEngine<_TestTheme>()
+        ..register([
+          _pack('light', Brightness.light),
+          _pack('dark', Brightness.dark),
+          _pack('light_hc', Brightness.light),
+          _pack('dark_hc', Brightness.dark),
+        ])
+        ..addTrigger(const UserSelectionTrigger())
+        ..addTrigger(const HighContrastTrigger(
+          lightId: 'light_hc',
+          darkId: 'dark_hc',
+        ))
+        ..addTrigger(const PlatformBrightnessTrigger(
+          lightId: 'light',
+          darkId: 'dark',
+        ));
+
+      expect(
+        await engine.evaluate(ctx(platform: Brightness.light, highContrast: true)),
+        'light_hc',
+      );
+      expect(
+        await engine.evaluate(
+          ctx(platform: Brightness.light, highContrast: true, user: 'light'),
+        ),
+        'light',
       );
     });
 
@@ -221,6 +314,31 @@ void main() {
       expect(variant.id, 'variant');
       expect(variant.model, same(base.model));
       expect(base.id, 'base');
+    });
+
+    test('themeData is memoized per pack instance', () {
+      var buildCount = 0;
+      final model = _CountingTheme(Brightness.light, () => buildCount++);
+      final pack = ThemePack<_CountingTheme>(
+        id: 'counting',
+        meta: const ThemeMeta(name: 'Counting'),
+        model: model,
+      );
+
+      final first = pack.themeData;
+      final second = pack.themeData;
+
+      expect(buildCount, 1);
+      expect(identical(first, second), isTrue);
+
+      // A distinct pack instance gets its own cache entry.
+      final other = ThemePack<_CountingTheme>(
+        id: 'counting-2',
+        meta: const ThemeMeta(name: 'Counting 2'),
+        model: model,
+      );
+      other.themeData;
+      expect(buildCount, 2);
     });
   });
 }
