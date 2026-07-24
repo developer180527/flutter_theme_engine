@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_theme_engine/flutter_theme_engine.dart';
 
-import 'my_theme.dart';
-import 'theme_packs.dart';
+import 'aurora_theme.dart';
+import 'aurora_packs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  final engine = ThemeEngine<MyTheme>(store: SharedPreferencesThemeStore())
-    ..register(demoThemePacks)
+  // A fresh, developer-defined model type (AuroraTheme) drives the engine —
+  // demonstrating the package works with any type extending ThemeModel.
+  final engine = ThemeEngine<AuroraTheme>(store: SharedPreferencesThemeStore())
+    ..register(auroraPacks)
     ..addTrigger(const UserSelectionTrigger())
     ..addTrigger(const PlatformBrightnessTrigger(
-      lightId: 'daylight',
-      darkId: 'midnight',
+      lightId: 'dawn',
+      darkId: 'aurora',
     ));
 
   // Recover the last explicit choice from disk before first paint.
@@ -24,11 +26,11 @@ Future<void> main() async {
 class MyApp extends StatelessWidget {
   const MyApp({super.key, required this.engine});
 
-  final ThemeEngine<MyTheme> engine;
+  final ThemeEngine<AuroraTheme> engine;
 
   @override
   Widget build(BuildContext context) {
-    return ThemeEngineBuilder<MyTheme>(
+    return ThemeEngineBuilder<AuroraTheme>(
       engine: engine,
       builder: (context, pack) {
         return MaterialApp(
@@ -47,7 +49,7 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final engine = ThemeEngineScope.of<MyTheme>(context);
+    final engine = ThemeEngineScope.of<AuroraTheme>(context);
     final active = engine.current;
     final model = active.model;
 
@@ -56,25 +58,25 @@ class HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          // Showcase a custom token: the brand gradient.
+          // Showcase custom tokens: the hero gradient + the cardRadius token.
           Container(
             height: 120,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              gradient: LinearGradient(colors: model.brandGradient),
+              borderRadius: BorderRadius.circular(model.cardRadius),
+              gradient: LinearGradient(colors: model.heroGradient),
             ),
             alignment: Alignment.center,
             child: const Text(
-              'Custom brandGradient token',
+              'Custom heroGradient + cardRadius tokens',
               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
             ),
           ),
           const SizedBox(height: 16),
           Row(
             children: <Widget>[
-              Icon(Icons.check_circle, color: model.success),
+              Icon(Icons.bolt, color: model.accent),
               const SizedBox(width: 8),
-              const Text('Custom success token'),
+              Text('Custom accent token (radius ${model.cardRadius.toInt()})'),
             ],
           ),
           const SizedBox(height: 24),
@@ -84,8 +86,9 @@ class HomeScreen extends StatelessWidget {
           for (final pack in engine.packs)
             RadioListTile<String>(
               title: Text(pack.meta.name),
-              subtitle:
-                  pack.meta.description == null ? null : Text(pack.meta.description!),
+              subtitle: pack.meta.description == null
+                  ? null
+                  : Text(pack.meta.description!),
               value: pack.id,
               groupValue: engine.currentId,
               onChanged: (id) {
