@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'theme_engine.dart';
 import 'theme_model.dart';
 import 'theme_pack.dart';
+import 'theme_trigger.dart';
 
 /// Exposes a [ThemeEngine] to the widget subtree and rebuilds dependents
 /// whenever the active theme changes.
@@ -46,7 +47,7 @@ class ThemeEngineScope<T extends ThemeModel>
 ///   ),
 /// );
 /// ```
-class ThemeEngineBuilder<T extends ThemeModel> extends StatelessWidget {
+class ThemeEngineBuilder<T extends ThemeModel> extends StatefulWidget {
   const ThemeEngineBuilder({
     super.key,
     required this.engine,
@@ -57,18 +58,59 @@ class ThemeEngineBuilder<T extends ThemeModel> extends StatelessWidget {
   final Widget Function(BuildContext context, ThemePack<T> pack) builder;
 
   @override
+  State<ThemeEngineBuilder<T>> createState() => _ThemeEngineBuilderState<T>();
+}
+
+class _ThemeEngineBuilderState<T extends ThemeModel>
+    extends State<ThemeEngineBuilder<T>> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // This is what makes triggers do anything at all.
+    //
+    // Registering a trigger used to have no effect: nothing built a
+    // ThemeContext and nothing called evaluate, so PlatformBrightnessTrigger
+    // and friends were inert and clearing the selection fell through to the
+    // fallback pack rather than to the system appearance.
+    //
+    // didChangeDependencies is the right hook because it fires when the
+    // MediaQuery this reads changes — switching the OS to dark, turning on
+    // increase contrast — so the theme follows those without a listener of
+    // its own.
+    _evaluate();
+  }
+
+  void _evaluate() {
+    if (!widget.engine.hasThemes) return;
+    final ctx = ThemeContext.fromContext(
+      context,
+      userSelection: widget.engine.userSelection,
+    );
+    // Deferred to after the frame: evaluate applies a pack and notifies, and
+    // notifying listeners during build is what triggers "setState called
+    // during build". persist stays false — a theme derived from the platform
+    // is not a choice the user made, and writing it would make the next
+    // launch ignore the platform.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.engine.evaluate(ctx);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ThemeEngineScope<T>(
-      engine: engine,
+      engine: widget.engine,
       child: ListenableBuilder(
-        listenable: engine,
+        listenable: widget.engine,
         builder: (context, _) {
-          if (!engine.hasThemes) {
+          if (!widget.engine.hasThemes) {
             return const SizedBox.shrink();
           }
-          return builder(context, engine.current);
+          return builder(context, widget.engine.current);
         },
       ),
     );
   }
+
+  Widget Function(BuildContext, ThemePack<T>) get builder => widget.builder;
 }

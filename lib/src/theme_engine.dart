@@ -32,6 +32,26 @@ class ThemeEngine<T extends ThemeModel> extends ChangeNotifier {
   String? _currentId;
   String? _fallbackId;
 
+  /// The last *explicit* choice, as opposed to whatever a trigger last
+  /// applied.
+  ///
+  /// Tracked separately because triggers write [_currentId] with
+  /// `persist: false`, so after one evaluation [_currentId] no longer says
+  /// whether the user picked anything. [UserSelectionTrigger] reads this via
+  /// [ThemeContext.userSelection]; without it that trigger can never fire and
+  /// an explicit choice loses to the automatic ones on the next evaluation.
+  String? _userSelection;
+
+  /// The last environment [evaluate] was given.
+  ///
+  /// Kept so a change originating *here* rather than in the widget tree —
+  /// [reset] being the one that matters — can re-run the triggers without a
+  /// BuildContext to read a fresh one from.
+  ThemeContext? _lastContext;
+
+  /// The explicit selection, or null if the theme is following its triggers.
+  String? get userSelection => _userSelection;
+
   /// All registered packs in registration order.
   List<ThemePack<T>> get packs => _packs.values.toList(growable: false);
 
@@ -96,6 +116,7 @@ class ThemeEngine<T extends ThemeModel> extends ChangeNotifier {
   /// [UserSelectionTrigger] evaluation.
   Future<void> apply(String id, {bool persist = true}) async {
     _requireRegistered(id);
+    if (persist) _userSelection = id;
     if (_currentId == id) {
       if (persist) await _store.write(id);
       return;
@@ -112,6 +133,7 @@ class ThemeEngine<T extends ThemeModel> extends ChangeNotifier {
   /// persisted by default — it is derived from state, not an explicit user
   /// choice. Returns the id that ended up active, or `null` if none.
   Future<String?> evaluate(ThemeContext ctx, {bool persist = false}) async {
+    _lastContext = ctx;
     final available = ids;
     for (final trigger in _triggers) {
       final resolved = trigger.resolve(ctx, available);
@@ -133,14 +155,41 @@ class ThemeEngine<T extends ThemeModel> extends ChangeNotifier {
     final saved = await _store.read();
     if (saved != null && _packs.containsKey(saved)) {
       _currentId = saved;
+      _userSelection = saved;
       notifyListeners();
     }
   }
 
-  /// Clears the persisted selection and reverts to the fallback.
+  /// Clears the persisted selection and hands the theme back to the triggers.
+  ///
+  /// Only clears; it does not pick a replacement. The next [evaluate] decides
+  /// what to show now that [UserSelectionTrigger] has nothing to return, which
+  /// is what makes "follow the system appearance" mean the system rather than
+  /// the fallback pack.
   Future<void> reset() async {
     await _store.clear();
     _currentId = null;
+    _userSelection = null;
+
+    // Re-run the triggers immediately rather than waiting for the tree to
+    // change. Nothing in the widget tree moved when the user cleared their
+    // choice, so without this the app sits on the fallback pack until the
+    // next MediaQuery change — which is precisely "follow the system
+    // appearance" showing the wrong appearance.
+    final previous = _lastContext;
+    if (previous != null) {
+      await evaluate(
+        ThemeContext(
+          now: DateTime.now(),
+          platformBrightness: previous.platformBrightness,
+          flags: previous.flags,
+          highContrast: previous.highContrast,
+          boldText: previous.boldText,
+          reduceMotion: previous.reduceMotion,
+        ),
+      );
+      return;
+    }
     notifyListeners();
   }
 
